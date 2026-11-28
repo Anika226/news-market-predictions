@@ -1,2 +1,5 @@
 pandas
 matplotlib
+numpy
+sentence-transformers
+scikit-learn
