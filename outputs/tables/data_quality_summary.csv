@@ -1,0 +1,51 @@
+section,check,value,handling
+prices,Trading sessions (rows),1989,
+prices,First session,2008-08-08,
+prices,Last session,2016-07-01,
+prices,Missing price values,0,None to handle
+prices,Duplicate session dates,0,None to handle
+prices,Weekday market closures inside the sample,72,Not sessions; their headlines roll forward to the next session
+prices,Rows where Adj Close differs from Close,0,adj_close dropped as redundant
+prices,Sessions with close exactly equal to open,1,target_up = 0 (the rule is strictly above)
+prices,Median |open - previous close|,0.014%,"The recorded DJIA open is nearly the previous close, not a tradable opening price"
+prices,Sessions with open within 0.05% of previous close,83.7%,See README: limitation for the open-to-close backtest
+prices,Median |open-to-close return|,0.513%,
+prices,Correlation: open-to-close vs close-to-close return,0.9993,intraday_return is effectively the close-to-close return
+prices,Sessions where both returns have the same sign,98.4%,
+outcome,"Share of up sessions (target_up = 1), all",54.1%,
+outcome,"Share of up sessions, development",54.7%,
+outcome,"Share of up sessions, test",51.6%,
+outcome,Sessions where target_up equals the Kaggle label,98.4%,"Kaggle label = close vs previous close, ties counted as up; kept as kaggle_label for reference"
+headlines,Headline rows in RedditNews.csv,73608,
+headlines,First news date,2008-06-08,
+headlines,Last news date,2016-07-01,
+headlines,Calendar dates with no headlines,3,"2009-03-29, 2010-03-28, 2016-03-27 (all Sundays); nothing to map"
+headlines,News dates with fewer than 25 headlines,10,"2009-09-05, 2009-09-12, 2009-09-13, 2009-09-15, 2009-09-19, 2009-09-20, 2009-09-26, 2009-10-10, 2009-12-24, 2011-04-21; used as they are, no padding"
+headlines,News dates with more than 25 headlines,2,"2008-10-26, 2009-10-25 (50 distinct headlines each); all kept, rank_in_day allows a top-25 cut"
+headlines,Empty headline cells in Combined_News_DJIA.csv,7,"On 2009-09-15, 2009-12-24, 2011-04-21: those dates simply have 22-23 headlines; not imputed because RedditNews.csv (long format) is the source"
+headlines,Blank headlines after cleaning,1,Dated 2008-07-01 (before the price sample); flagged is_blank
+headlines,Headlines wrapped as Python bytes text b'...',18810,Every headline up to 2010-06-30; wrapper removed
+headlines,Headlines with escaped characters (\' \n \r \t),1138,Decoded to the real characters
+headlines,Headlines with line breaks or tabs,2097,Collapsed to a single space
+headlines,Headlines with HTML entities (&amp; &lt; &gt;),1178,Unescaped
+headlines,Headlines containing non-ASCII characters,0,"File is ASCII-only: accents, curly quotes and dashes were already removed upstream (e.g. 'Canadas', 'didnt') and cannot be recovered"
+headlines,Headlines changed by cleaning,25706,Original text kept in headline_raw
+headlines,Repeats on the same news date,37,"Same text after cleaning, ignoring case (26 are identical character for character in the raw file); flagged is_dup_within_date, not dropped"
+headlines,Repeats within the same session,47,"Same-date repeats plus texts repeated across the dates feeding one session; flagged is_dup_within_session, not dropped"
+headlines,Distinct headline texts appearing on more than one date,65,
+mapping,Headlines mapped to a session with prices,72083,
+mapping,Headlines before the price sample,1500,Dated before 2008-08-07; session_in_sample = False
+mapping,Headlines after the price sample,25,Dated 2016-07-01; their session (2016-07-05) has no prices
+mapping,Headlines per session: minimum,22,
+mapping,Headlines per session: median,25.0,
+mapping,Headlines per session: maximum,125,
+mapping,Sessions with no headlines,0,
+mapping,Sessions fed by more than one news date,430,Sessions after a weekend or holiday
+splits,Development sessions (2008-2014),1611,
+splits,Development sessions with complete price features,1590,
+splits,Test sessions (2015 - July 2016),378,
+splits,Validation year 2011 sessions,252,
+splits,Validation year 2012 sessions,250,
+splits,Validation year 2013 sessions,252,
+splits,Validation year 2014 sessions,252,
+splits,Sessions without full 20-day price history,21,"First sessions of 2008; features_complete = False, features left missing"
