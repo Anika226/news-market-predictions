@@ -1,319 +1,156 @@
-"""Build the clean session-level dataset that the whole project uses.
+"""Clean the raw data and build the one table the whole project uses.
 
-Run from the repository root:
+Run from the project folder:   python src/prepare_data.py
 
-    python -m src.prepare_data
-
-Writes
-------
-data/processed/session_master.csv        one row per trading session
-data/processed/headline_session_map.csv  one row per headline + its session
-data/processed/session_calendar.csv      one row per calendar day + its session
-outputs/tables/data_quality_summary.csv
-outputs/figures/data_overview.png
-
-Timing rule used everywhere
----------------------------
-A headline dated D belongs to the first trading session strictly AFTER D.
-Monday's headlines predict Tuesday's session; Friday, Saturday and Sunday
-headlines all predict Monday's session; holiday headlines roll forward the
-same way. Headlines are never paired with the session of their own date.
+Creates
+  data/processed/session_master.csv       one row per trading day
+  data/processed/headlines_by_session.csv one row per headline + the trading day it predicts
+  outputs/tables/data_quality_summary.csv
+  outputs/figures/data_overview.png
 """
-import ast
-import html
-import re
-
-import numpy as np
+import matplotlib.pyplot as plt
 import pandas as pd
 
-from src import config
-from src.data_overview import build_quality_table, compute_quality_stats, make_data_overview
-from src.price_features import add_price_features
-from src.splits import assign_splits
+from price_features import add_price_features
+
+# ---------------------------------------------------------------- 1. Load
+prices = pd.read_csv("data/raw/upload_DJIA_table.csv")
+news = pd.read_csv("data/raw/RedditNews.csv")
+
+# ---------------------------------------------------------------- 2. Clean prices
+prices = prices.rename(columns={"Date": "session_date", "Open": "open", "Close": "close"})
+prices["session_date"] = pd.to_datetime(prices["session_date"])
+prices = prices.sort_values("session_date").reset_index(drop=True)   # raw file is newest-first
+prices = prices[["session_date", "open", "close"]]                   # the only columns we need
+
+# ---------------------------------------------------------------- 3. Clean headlines
+news = news.rename(columns={"Date": "news_date", "News": "headline"})
+news["news_date"] = pd.to_datetime(news["news_date"])
 
 
-# ---------------------------------------------------------------------------
-# 1. Prices
-# ---------------------------------------------------------------------------
-PRICE_COLUMNS = ["open", "high", "low", "close", "volume"]
+def clean_headline(text):
+    """Remove leftover formatting from how the headlines were scraped."""
+    if text.startswith("b'") or text.startswith('b"'):     # b'...' wrapper on 2008-2010 headlines
+        text = text[2:-1]
+    text = text.replace("\\'", "'").replace('\\"', '"')      # escaped quotes
+    for code in ["\\r", "\\n", "\\t"]:                       # escaped line breaks and tabs
+        text = text.replace(code, " ")
+    text = text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+    return " ".join(text.split())                            # collapse extra spaces and real line breaks
 
 
-def load_prices(path=config.DJIA_FILE) -> pd.DataFrame:
-    """Load the DJIA table, standardise names, sort oldest-first and validate.
+news["headline"] = news["headline"].apply(clean_headline)
 
-    The checks raise an error instead of silently repairing anything: the raw
-    file is clean, so a failure here means the input file changed.
-    """
-    df = pd.read_csv(path).rename(
-        columns={
-            "Date": "session_date",
-            "Open": "open",
-            "High": "high",
-            "Low": "low",
-            "Close": "close",
-            "Volume": "volume",
-            "Adj Close": "adj_close",
-        }
-    )
-    df["session_date"] = pd.to_datetime(df["session_date"], format="%Y-%m-%d").astype("datetime64[ns]")
-    df = df.sort_values("session_date").reset_index(drop=True)  # raw file is newest-first
+# Numbers for the data-quality summary (computed before anything is dropped).
+headlines_per_date = news.groupby("news_date").size()
+all_days = pd.date_range(news["news_date"].min(), news["news_date"].max())
+n_days_no_headlines = len(all_days.difference(headlines_per_date.index))
+n_days_under_25 = (headlines_per_date < 25).sum()
+n_days_over_25 = (headlines_per_date > 25).sum()
+n_blank = (news["headline"] == "").sum()
+n_duplicates = news.duplicated(["news_date", "headline"]).sum()
 
-    if df.isna().any().any():
-        raise ValueError("price file has missing values")
-    if df["session_date"].duplicated().any():
-        raise ValueError("price file has duplicate dates")
-    if (df["session_date"].dt.dayofweek >= 5).any():
-        raise ValueError("price file has weekend dates")
-    if (df[PRICE_COLUMNS] <= 0).any().any():
-        raise ValueError("price file has non-positive values")
-    tolerance = 1e-6
-    high_ok = df["high"] >= df[["open", "close"]].max(axis=1) - tolerance
-    low_ok = df["low"] <= df[["open", "close"]].min(axis=1) + tolerance
-    if not (high_ok & low_ok).all():
-        raise ValueError("price file has rows where high/low do not bracket open/close")
-    return df
+news = news[news["headline"] != ""]                           # drop the blank headline
+news = news.sort_values("news_date", kind="stable").reset_index(drop=True)   # stable keeps each day's top-25 order
 
+# ---------------------------------------------------------------- 4. Match headlines to trading days
+# Trading days are simply the dates in the price file.
+# Each headline goes to the NEXT trading day after its date, never the same day:
+#   Monday's news -> Tuesday.   Friday, Saturday and Sunday news -> Monday.
+trading_days = prices[["session_date"]]
+news = pd.merge_asof(
+    news, trading_days,
+    left_on="news_date", right_on="session_date",
+    direction="forward",            # look forward in time for the next trading day
+    allow_exact_matches=False,      # strictly after the headline's own date
+)
 
-# ---------------------------------------------------------------------------
-# 2. Headlines
-# ---------------------------------------------------------------------------
-_BYTES_WRAPPER = re.compile(r"""^b(['"]).*\1$""", re.DOTALL)
-_WHITESPACE = re.compile(r"\s+")
+# Headlines start in June 2008 but prices start Aug 8, 2008. Keep only headlines
+# from the day before the first trading day onward, otherwise two months of old
+# news would all land on the first day. Headlines on the very last date have no
+# next trading day in our data, so they are dropped too.
+first_day = prices["session_date"].min()
+news = news[news["news_date"] >= first_day - pd.Timedelta(days=1)]
+news = news.dropna(subset=["session_date"])
 
+# ---------------------------------------------------------------- 5-6. Outcome and backtest return
+prices["target_up"] = (prices["close"] > prices["open"]).astype(int)          # 1 = closed above open
+prices["intraday_return"] = (prices["close"] - prices["open"]) / prices["open"]
 
-def clean_headline_text(text) -> str:
-    """Remove the obvious formatting artifacts from one headline.
+# ---------------------------------------------------------------- 7. Price features
+prices = add_price_features(prices)
 
-    1. Headlines up to 2010-06-30 were saved as the printed form of a Python
-       bytes object, e.g. ``b'Georgia \\'downs two Russian warplanes\\''``.
-       Reading that literal back removes the ``b'...'`` wrapper and turns the
-       escaped characters (\\' \\n \\r \\t) into the real ones.
-    2. HTML entities are converted back (``&amp;`` -> ``&``). A second pass
-       catches the few that were escaped twice (``&amp;rsquo;``).
-    3. Line breaks, tabs and repeated spaces collapse to a single space.
+# ---------------------------------------------------------------- 8. Time splits
+# development = 2008-2014 (validation years are 2011-2014), test = 2015 - July 2016
+prices["year"] = prices["session_date"].dt.year
+prices["split"] = "development"
+prices.loc[prices["year"] >= 2015, "split"] = "test"
 
-    The wording itself is left alone (no lower-casing, no punctuation changes):
-    deeper text standardisation belongs to the headline-embedding step.
-    """
-    if not isinstance(text, str):
-        return ""
-    cleaned = text
-    if _BYTES_WRAPPER.match(cleaned):
-        try:
-            decoded = ast.literal_eval(cleaned)  # safe: only evaluates literals
-            if isinstance(decoded, bytes):
-                cleaned = decoded.decode("utf-8", errors="replace")
-        except (ValueError, SyntaxError):
-            cleaned = cleaned[2:-1]  # could not parse: just drop the wrapper
-    cleaned = html.unescape(html.unescape(cleaned))
-    return _WHITESPACE.sub(" ", cleaned).strip()
+# Number of headlines matched to each trading day.
+n_headlines = news.groupby("session_date").size().rename("n_headlines").reset_index()
+master = prices.merge(n_headlines, on="session_date", how="left")
 
+# ---------------------------------------------------------------- Save
+master.to_csv("data/processed/session_master.csv", index=False)
+news[["session_date", "news_date", "headline"]].to_csv("data/processed/headlines_by_session.csv", index=False)
 
-def load_headlines(path=config.NEWS_FILE) -> pd.DataFrame:
-    """Load RedditNews.csv in long format: one row per (date, headline).
+# ---------------------------------------------------------------- 9. Data-quality table
+summary = pd.DataFrame(
+    [
+        ["Trading days", len(master)],
+        ["First trading day", master["session_date"].min().date()],
+        ["Last trading day", master["session_date"].max().date()],
+        ["Missing price values", int(prices[["open", "close"]].isna().sum().sum())],
+        ["Duplicate trading dates", int(prices["session_date"].duplicated().sum())],
+        ["Development days (2008-2014)", int((master["split"] == "development").sum())],
+        ["Test days (2015-2016)", int((master["split"] == "test").sum())],
+        ["Share of up days, development", round(master.loc[master["split"] == "development", "target_up"].mean(), 3)],
+        ["Share of up days, test", round(master.loc[master["split"] == "test", "target_up"].mean(), 3)],
+        ["Days without full 20-day price history", int(master["vol_20d"].isna().sum())],
+        ["Headlines in raw file", int(headlines_per_date.sum())],
+        ["Headlines matched to a trading day", len(news)],
+        ["Calendar days with no headlines", n_days_no_headlines],
+        ["Days with fewer than 25 headlines", int(n_days_under_25)],
+        ["Days with more than 25 headlines", int(n_days_over_25)],
+        ["Blank headlines", int(n_blank)],
+        ["Repeated headlines on the same day", int(n_duplicates)],
+    ],
+    columns=["check", "value"],
+)
+summary.to_csv("outputs/tables/data_quality_summary.csv", index=False)
 
-    This file is used instead of Combined_News_DJIA.csv because the combined
-    file only keeps trading days (it drops weekend/holiday headlines) and has
-    the same-day alignment baked in.
+# ---------------------------------------------------------------- 9. Overview figure
+BLUE = "#257de0"
+fig, axes = plt.subplots(2, 3, figsize=(17, 9), layout="constrained")
 
-    The raw file is ordered newest date first and, within a date, from the
-    most- to the least-upvoted headline, so the row order within a date is
-    kept as ``rank_in_day`` (1 = top headline).
-    """
-    df = pd.read_csv(path, keep_default_na=False).rename(
-        columns={"Date": "news_date", "News": "headline_raw"}
-    )
-    df["news_date"] = pd.to_datetime(df["news_date"], format="%Y-%m-%d").astype("datetime64[ns]")
-    df["rank_in_day"] = (df.groupby("news_date").cumcount() + 1).astype("int16")
-    df["headline"] = df["headline_raw"].map(clean_headline_text)
-    df["is_blank"] = df["headline"] == ""
-    df = df.sort_values(["news_date", "rank_in_day"]).reset_index(drop=True)
-    return df
+by_year = master.groupby("year")
+axes[0, 0].bar(by_year.size().index, by_year.size().values, color=BLUE)
+axes[0, 0].set(title="Trading days per year", xlabel="Year", ylabel="Number of trading days")
 
+axes[0, 1].bar(by_year["target_up"].mean().index, by_year["target_up"].mean().values * 100, color=BLUE)
+axes[0, 1].axhline(50, color="black", linewidth=1)
+axes[0, 1].set(title="Share of up days per year (line = 50%)", xlabel="Year", ylabel="Up days (%)", ylim=(0, 100))
 
-# ---------------------------------------------------------------------------
-# 3. Market-session calendar and headline -> session mapping
-# ---------------------------------------------------------------------------
-def build_trading_calendar(session_dates: pd.Series, first_news_date) -> pd.DatetimeIndex:
-    """Return every trading day needed to map all headline dates.
+axes[0, 2].hist(master["intraday_return"] * 100, bins=60, color=BLUE)
+axes[0, 2].set(title="Distribution of intraday returns", xlabel="Open-to-close return (%)", ylabel="Number of trading days")
 
-    Inside the sample the trading days are exactly the dates in the price
-    file. The calendar is extended before the first price date (weekdays minus
-    known holidays) and after the last one, so that edge headlines are mapped
-    to their true session and can then be flagged as out of sample.
-    """
-    in_sample = pd.DatetimeIndex(session_dates)
-    first_session, last_session = in_sample.min(), in_sample.max()
+groups = pd.cut(master["n_headlines"], bins=[0, 25, 50, 75, 200], labels=["1-25", "26-50", "51-75", "76+"])
+counts = groups.value_counts().sort_index()
+axes[1, 0].bar(counts.index.astype(str), counts.values, color=BLUE)
+axes[1, 0].set(title="Headlines per trading day", xlabel="Headlines matched to the day", ylabel="Number of trading days")
 
-    pre_sample = pd.bdate_range(first_news_date, first_session - pd.Timedelta(days=1))
-    pre_sample = pre_sample.difference(pd.to_datetime(list(config.PRE_SAMPLE_HOLIDAYS)))
-    post_sample = pd.to_datetime(list(config.POST_SAMPLE_SESSIONS))
-    if not (post_sample > last_session).all():
-        raise ValueError("POST_SAMPLE_SESSIONS must come after the last price date")
+issues = summary.set_index("check")["value"].loc[
+    ["Calendar days with no headlines", "Days with fewer than 25 headlines",
+     "Days with more than 25 headlines", "Blank headlines", "Repeated headlines on the same day"]
+]
+axes[1, 1].barh(issues.index[::-1], issues.values[::-1].astype(int), color=BLUE)
+axes[1, 1].set(title="Missing and repeated headlines", xlabel="Count")
 
-    calendar = pre_sample.append(in_sample).append(post_sample).astype("datetime64[ns]")
-    if not (calendar.is_monotonic_increasing and calendar.is_unique):
-        raise ValueError("trading calendar is not sorted and unique")
-    return calendar
+axes[1, 2].axis("off")
+for ax in axes.flat:
+    ax.spines[["top", "right"]].set_visible(False)
+fig.suptitle("Data overview: Dow trading days and Reddit world-news headlines, 2008-2016", fontsize=14)
+fig.savefig("outputs/figures/data_overview.png", dpi=150)
 
-
-def next_sessions(dates, calendar: pd.DatetimeIndex):
-    """For each date return (next session, the session after that).
-
-    ``side="right"`` makes the match strictly later than the date itself, so a
-    headline dated on a trading day goes to the FOLLOWING session.
-    """
-    calendar_values = calendar.values
-    date_values = pd.DatetimeIndex(dates).values.astype("datetime64[ns]")
-    position = np.searchsorted(calendar_values, date_values, side="right")
-    if position.max() + 1 >= len(calendar_values):
-        raise ValueError("calendar does not extend far enough past the last headline date")
-    return calendar_values[position], calendar_values[position + 1]
-
-
-def attach_sessions(headlines: pd.DataFrame, calendar: pd.DatetimeIndex, session_dates: pd.Series) -> pd.DataFrame:
-    """Add the session each headline predicts, plus the delayed-news session.
-
-    session_date          first trading session strictly after news_date
-    session_date_delayed  one extra trading day later (robustness dataset)
-    *_in_sample           True when that session has prices in the DJIA file
-    is_dup_within_date    same text already appeared earlier on the same date
-    is_dup_within_session same text already appeared earlier in the same session
-    Duplicates are flagged, not dropped, so the news-feature step can count them.
-    """
-    df = headlines.copy()
-    df["session_date"], df["session_date_delayed"] = next_sessions(df["news_date"], calendar)
-    priced = set(pd.DatetimeIndex(session_dates))
-    df["session_in_sample"] = df["session_date"].isin(priced)
-    df["session_delayed_in_sample"] = df["session_date_delayed"].isin(priced)
-
-    match_key = df["headline"].str.casefold()
-    not_blank = ~df["is_blank"]
-    df["is_dup_within_date"] = not_blank & df.assign(_k=match_key).duplicated(["news_date", "_k"])
-    df["is_dup_within_session"] = not_blank & df.assign(_k=match_key).duplicated(["session_date", "_k"])
-
-    columns = [
-        "news_date", "rank_in_day", "headline", "headline_raw", "is_blank",
-        "is_dup_within_date", "is_dup_within_session",
-        "session_date", "session_in_sample",
-        "session_date_delayed", "session_delayed_in_sample",
-    ]
-    return df[columns]
-
-
-def build_session_calendar(headlines: pd.DataFrame, calendar: pd.DatetimeIndex, session_dates: pd.Series) -> pd.DataFrame:
-    """One row per calendar day in the news range, with the session it maps to."""
-    days = pd.date_range(headlines["news_date"].min(), headlines["news_date"].max(), freq="D")
-    out = pd.DataFrame({"calendar_date": days.astype("datetime64[ns]")})
-    out["is_trading_day"] = out["calendar_date"].isin(calendar)
-    out["session_date"], out["session_date_delayed"] = next_sessions(out["calendar_date"], calendar)
-    priced = set(pd.DatetimeIndex(session_dates))
-    out["session_in_sample"] = out["session_date"].isin(priced)
-    out["session_delayed_in_sample"] = out["session_date_delayed"].isin(priced)
-    counts = headlines.groupby("news_date").size()
-    out["n_headlines"] = out["calendar_date"].map(counts).fillna(0).astype("int16")
-    return out
-
-
-# ---------------------------------------------------------------------------
-# 4. Session master
-# ---------------------------------------------------------------------------
-def load_kaggle_label(path=config.COMBINED_FILE) -> pd.DataFrame:
-    """The label shipped with the dataset (same-day close vs previous close)."""
-    combined = pd.read_csv(path, usecols=["Date", "Label"])
-    combined["session_date"] = pd.to_datetime(combined["Date"], format="%Y-%m-%d").astype("datetime64[ns]")
-    return combined.rename(columns={"Label": "kaggle_label"})[["session_date", "kaggle_label"]]
-
-
-def summarise_news_by_session(headline_map: pd.DataFrame) -> pd.DataFrame:
-    """Per-session counts of the headlines that feed each session."""
-    usable = headline_map[headline_map["session_in_sample"] & ~headline_map["is_blank"]]
-    grouped = usable.groupby("session_date")
-    return pd.DataFrame(
-        {
-            "n_headlines": grouped.size().astype("int16"),
-            "n_duplicate_headlines": grouped["is_dup_within_session"].sum().astype("int16"),
-            "n_news_days": grouped["news_date"].nunique().astype("int8"),
-            "news_window_start": grouped["news_date"].min(),
-            "news_window_end": grouped["news_date"].max(),
-        }
-    ).reset_index()
-
-
-def build_session_master(prices: pd.DataFrame, headline_map: pd.DataFrame, kaggle_label: pd.DataFrame) -> pd.DataFrame:
-    """Combine outcome, backtest return, price features, splits and news counts."""
-    df = prices.copy()
-
-    # adj_close is identical to close on every row of this file, so it carries
-    # no extra information; keep it only if that ever stops being true.
-    if (df["adj_close"] == df["close"]).all():
-        df = df.drop(columns="adj_close")
-
-    # Outcome: 1 only when the Dow closes strictly above its open (a flat day is 0).
-    df["target_up"] = (df["close"] > df["open"]).astype("int8")
-    # Return used by the backtest: buy at the open, sell at the close.
-    df["intraday_return"] = (df["close"] - df["open"]) / df["open"]
-    # Close-to-close return, for the buy-and-hold comparison. This is an
-    # outcome of session t, not a feature.
-    df["close_to_close_return"] = df["close"] / df["close"].shift(1) - 1
-
-    df = add_price_features(df)
-    df = assign_splits(df)
-
-    df = df.merge(summarise_news_by_session(headline_map), on="session_date", how="left", validate="one_to_one")
-    df["n_headlines"] = df["n_headlines"].fillna(0).astype("int16")
-    df["n_duplicate_headlines"] = df["n_duplicate_headlines"].fillna(0).astype("int16")
-    df["n_news_days"] = df["n_news_days"].fillna(0).astype("int8")
-    df = df.merge(kaggle_label, on="session_date", how="left", validate="one_to_one")
-
-    ordered = [
-        "session_date", "split", "validation_year",
-        # outcomes of session t (never use as features)
-        "target_up", "intraday_return", "close_to_close_return",
-        "open", "high", "low", "close", "volume",
-        # features known before session t opens
-        "ret_1d", "ret_5d", "ret_20d", "vol_5d", "vol_20d",
-        "day_of_week", "dow_mon", "dow_tue", "dow_wed", "dow_thu", "dow_fri",
-        "features_complete",
-        # news bookkeeping
-        "n_headlines", "n_duplicate_headlines", "n_news_days",
-        "news_window_start", "news_window_end",
-        # reference only
-        "kaggle_label",
-    ]
-    extra = [column for column in df.columns if column not in ordered]
-    return df[ordered + extra]
-
-
-# ---------------------------------------------------------------------------
-# 5. Run everything
-# ---------------------------------------------------------------------------
-def main() -> None:
-    for folder in (config.PROCESSED_DIR, config.FIGURE_DIR, config.TABLE_DIR):
-        folder.mkdir(parents=True, exist_ok=True)
-
-    prices = load_prices()
-    headlines = load_headlines()
-    calendar = build_trading_calendar(prices["session_date"], headlines["news_date"].min())
-    headline_map = attach_sessions(headlines, calendar, prices["session_date"])
-    session_calendar = build_session_calendar(headlines, calendar, prices["session_date"])
-    master = build_session_master(prices, headline_map, load_kaggle_label())
-
-    master.to_csv(config.SESSION_MASTER_FILE, index=False)
-    headline_map.to_csv(config.HEADLINE_MAP_FILE, index=False)
-    session_calendar.to_csv(config.SESSION_CALENDAR_FILE, index=False)
-
-    stats = compute_quality_stats(prices, master, headline_map, session_calendar)
-    build_quality_table(stats).to_csv(config.DATA_QUALITY_TABLE, index=False)
-    make_data_overview(master, stats, config.DATA_OVERVIEW_FIGURE)
-
-    print(f"session_master:       {len(master):>6,} sessions  "
-          f"{master['session_date'].min():%Y-%m-%d} to {master['session_date'].max():%Y-%m-%d}")
-    print(f"headline_session_map: {len(headline_map):>6,} headlines "
-          f"({int(headline_map['session_in_sample'].sum()):,} mapped to a session with prices)")
-    print(master.groupby("split").agg(sessions=("target_up", "size"), up_share=("target_up", "mean")).round(4))
-    print(f"wrote outputs under {config.ROOT}")
-
-
-if __name__ == "__main__":
-    main()
+print(master.shape, "session_master saved")
+print(len(news), "headlines matched to trading days")

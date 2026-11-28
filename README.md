@@ -1,82 +1,76 @@
-# Using News Headlines to Predict Market Movements and Guide Investment Decisions
+# Using News Headlines to Predict Market Movements
 
-15.780 final project. We test (1) whether r/worldnews headline embeddings improve
-predictions of the Dow's next-session direction beyond price history, and
-(2) whether any improvement survives trading costs and a risk limit.
+15.780 final project. Can yesterday's news headlines help predict whether the
+Dow goes up today, and is acting on that prediction worth it after trading costs?
 
-## Repository layout
+## Folders
 
 ```
-data/
-  raw/                  Kaggle files, unchanged
-  processed/            clean CSV files every workstream reads
-src/
-  config.py             shared paths, split dates, validation years
-  prepare_data.py       builds everything in data/processed (run this)
-  price_features.py     price-only features + PRICE_FEATURE_COLUMNS
-  splits.py             split columns + expanding_window_folds()
-  load_data.py          loads the processed CSVs with correct date types
-  data_overview.py      data-quality table and overview figure
-tests/
-  test_prepare_data.py  timing, leakage and split checks
-outputs/
-  figures/  tables/  predictions/
-docs/
-  data_preparation.md   what the data step does and why
+data/raw/          the 3 Kaggle files, unchanged
+data/processed/    cleaned files everyone uses
+src/               code
+outputs/           figures, tables, predictions
 notebooks/
 ```
 
-## Setup and run
+## Data step (Person 1)
+
+Run from the project folder:
 
 ```bash
 pip install -r requirements.txt
-python -m src.prepare_data          # rebuilds data/processed and the data outputs
-python -m tests.test_prepare_data   # or: pytest tests
+python src/prepare_data.py
 ```
 
-Run commands from the repository root. The processed files are committed, so
-you only need to rerun `prepare_data` if the data step changes.
+What it does, in order:
 
-## Shared files
+1. Loads the price file and the headline file.
+2. Cleans prices: simple column names, sorted oldest to newest.
+3. Cleans headlines: removes the `b'...'` wrapper, escaped characters and `&amp;` codes.
+4. Matches each headline to the **next trading day after its date** (Monday news
+   goes to Tuesday; Friday, Saturday and Sunday news goes to Monday), so the
+   news always comes before the market move it predicts.
+5. `target_up` = 1 if the Dow closed above its open that day, else 0.
+6. `intraday_return` = (close - open) / open.
+7. Adds price features that only use earlier days.
+8. Labels each day development (2008-2014) or test (2015 - July 2016).
+9. Saves a data-quality table and an overview figure.
 
-| File | One row per | Used by |
-|---|---|---|
-| `data/processed/session_master.csv` | trading session (1,989) | everyone |
-| `data/processed/headline_session_map.csv` | headline (73,608), with the session it predicts | headline embeddings |
-| `data/processed/session_calendar.csv` | calendar day, with the session it maps to | reference |
-| `outputs/tables/data_quality_summary.csv` | data check | report |
-| `outputs/figures/data_overview.png` | | report |
+## `data/processed/session_master.csv` (one row per trading day, 1,989 rows)
 
-All processed data is plain CSV. Load it with the helpers in `src/load_data.py`
-so the date columns come back as dates:
-
-```python
-from src.load_data import load_headline_map, load_session_master
-from src.price_features import PRICE_FEATURE_COLUMNS
-from src.splits import expanding_window_folds
-
-headlines = load_headline_map()
-master = load_session_master()
-master = master[master["features_complete"]]          # drops the 21 warm-up sessions
-X, y = master[PRICE_FEATURE_COLUMNS], master["target_up"]
-```
-
-Column definitions, the timing rule and open issues are in
-[`docs/data_preparation.md`](docs/data_preparation.md).
-
-## Workstreams and branches
-
-| Branch | Work |
+| Column | Meaning |
 |---|---|
-| `data-timing-price-features` | data preparation, session calendar, price features |
-| `headline-embeddings` | headline cleaning, embeddings, theme features |
-| `prediction-models` | models, validation, calibration |
-| `decision-optimization` | trading rule, backtest, cost sensitivity |
+| `session_date` | the trading day being predicted |
+| `open`, `close` | the Dow at the start and end of that day |
+| `target_up` | 1 if close > open, else 0 (what we predict) |
+| `intraday_return` | (close - open) / open (used in the backtest) |
+| `ret_1d`, `ret_5d`, `ret_20d` | Dow return over the previous 1, 5, 20 trading days |
+| `vol_5d`, `vol_20d` | standard deviation of daily returns over the previous 5, 20 trading days |
+| `day_of_week` | 0 = Monday ... 4 = Friday |
+| `year` | year of the trading day (validation years are 2011-2014) |
+| `split` | `development` or `test` |
+| `n_headlines` | number of headlines matched to that day |
+
+The features are blank for the first 21 trading days because there is not
+enough earlier price history yet. Drop those rows before modeling.
+
+## `data/processed/headlines_by_session.csv` (one row per headline, 72,083 rows)
+
+| Column | Meaning |
+|---|---|
+| `session_date` | the trading day this headline is used to predict |
+| `news_date` | the date of the headline |
+| `headline` | cleaned text |
+
+Loading tip: `pd.read_csv("data/processed/session_master.csv", parse_dates=["session_date"])`
+
+## One thing to know about the data
+
+In this dataset the Dow's "open" is almost the same as the previous day's close
+(typically 0.014% apart). So the open-to-close return is nearly the same as the
+ordinary day-to-day return. Worth stating as a limitation in the report.
 
 ## Data source
 
 Sun, J. (2016, August). *Daily News for Stock Market Prediction*, Version 1.
 Kaggle. https://www.kaggle.com/aaron7sun/stocknews
-
-The raw files are included so everyone works from identical inputs. Check the
-dataset's license on its Kaggle page before making this repository public.
