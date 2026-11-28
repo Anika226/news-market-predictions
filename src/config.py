@@ -19,9 +19,9 @@ NEWS_FILE = RAW_DIR / "RedditNews.csv"
 COMBINED_FILE = RAW_DIR / "Combined_News_DJIA.csv"
 
 # Processed files written by src/prepare_data.py.
-SESSION_MASTER_FILE = PROCESSED_DIR / "session_master.parquet"
-HEADLINE_MAP_FILE = PROCESSED_DIR / "headline_session_map.parquet"
-SESSION_CALENDAR_FILE = PROCESSED_DIR / "session_calendar.parquet"
+SESSION_MASTER_FILE = PROCESSED_DIR / "session_master.csv"
+HEADLINE_MAP_FILE = PROCESSED_DIR / "headline_session_map.csv"
+SESSION_CALENDAR_FILE = PROCESSED_DIR / "session_calendar.csv"
 DATA_OVERVIEW_FIGURE = FIGURE_DIR / "data_overview.png"
 DATA_QUALITY_TABLE = TABLE_DIR / "data_quality_summary.csv"
 

@@ -150,6 +150,25 @@ def test_headline_cleaning():
     assert clean_headline_text("Plain headline") == "Plain headline"
 
 
+def test_saved_csv_files_load_back_with_the_same_values():
+    from src.load_data import load_headline_map, load_session_master
+
+    _, _, headline_map, master = _build()
+    saved = load_session_master()
+    assert list(saved.columns) == list(master.columns) and len(saved) == len(master)
+    assert (saved["session_date"] == master["session_date"]).all()
+    assert (saved["target_up"] == master["target_up"]).all()
+    assert (saved["split"] == master["split"]).all()
+    for column in ["intraday_return"] + RETURN_VOL_FEATURES:
+        assert np.allclose(saved[column], master[column], rtol=1e-12, atol=0, equal_nan=True), column
+
+    saved_headlines = load_headline_map()
+    assert len(saved_headlines) == len(headline_map)
+    assert (saved_headlines["headline"] == headline_map["headline"]).all()
+    assert (saved_headlines["session_date"] == headline_map["session_date"]).all()
+    assert (saved_headlines["session_in_sample"] == headline_map["session_in_sample"]).all()
+
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:

@@ -6,9 +6,9 @@ Run from the repository root:
 
 Writes
 ------
-data/processed/session_master.parquet        one row per trading session
-data/processed/headline_session_map.parquet  one row per headline + its session
-data/processed/session_calendar.parquet      one row per calendar day + its session
+data/processed/session_master.csv        one row per trading session
+data/processed/headline_session_map.csv  one row per headline + its session
+data/processed/session_calendar.csv      one row per calendar day + its session
 outputs/tables/data_quality_summary.csv
 outputs/figures/data_overview.png
 
@@ -299,9 +299,9 @@ def main() -> None:
     session_calendar = build_session_calendar(headlines, calendar, prices["session_date"])
     master = build_session_master(prices, headline_map, load_kaggle_label())
 
-    master.to_parquet(config.SESSION_MASTER_FILE, index=False)
-    headline_map.to_parquet(config.HEADLINE_MAP_FILE, index=False)
-    session_calendar.to_parquet(config.SESSION_CALENDAR_FILE, index=False)
+    master.to_csv(config.SESSION_MASTER_FILE, index=False)
+    headline_map.to_csv(config.HEADLINE_MAP_FILE, index=False)
+    session_calendar.to_csv(config.SESSION_CALENDAR_FILE, index=False)
 
     stats = compute_quality_stats(prices, master, headline_map, session_calendar)
     build_quality_table(stats).to_csv(config.DATA_QUALITY_TABLE, index=False)
