@@ -1,5 +1,4 @@
-pandas>=2.2
+pandas>=2.0
 numpy
-pyarrow
 matplotlib
 pytest

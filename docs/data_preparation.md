@@ -54,7 +54,7 @@ is one trading day after `session_date`.
 so accents, curly quotes and dashes were already stripped before we got it
 ("Canadas", "didnt").
 
-## 3. `session_master.parquet` columns
+## 3. `session_master.csv` columns
 
 One row per trading session, sorted by date.
 
@@ -83,7 +83,7 @@ One row per trading session, sorted by date.
 Use `PRICE_FEATURE_COLUMNS` from `src/price_features.py` rather than typing the
 feature list by hand.
 
-## 4. `headline_session_map.parquet` columns
+## 4. `headline_session_map.csv` columns
 
 One row per headline (73,608).
 
@@ -104,6 +104,12 @@ One row per headline (73,608).
 For news features: keep `session_in_sample` rows, group by `session_date`. For
 the delayed dataset: keep `session_delayed_in_sample` rows, group by
 `session_date_delayed`. All 1,989 sessions have headlines under both mappings.
+
+### Loading the files
+
+All processed data is CSV. A CSV stores dates as text, so load the files with
+`load_session_master()` and `load_headline_map()` from `src/load_data.py`
+rather than a bare `pd.read_csv`. They turn the date columns back into dates.
 
 ## 5. Things the team should know
 
