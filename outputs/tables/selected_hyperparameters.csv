@@ -1,0 +1,3 @@
+model,C,n_components
+Price Only,0.001,0
+Price + News,0.001,10
