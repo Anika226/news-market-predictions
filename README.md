@@ -157,3 +157,50 @@ ordinary day-to-day return. Worth stating as a limitation in the report.
 
 Sun, J. (2016, August). *Daily News for Stock Market Prediction*, Version 1.
 Kaggle. https://www.kaggle.com/aaron7sun/stocknews
+
+## Prediction Models and Validation (Person 3)
+
+### Methodology
+
+- Merged `session_master.csv` and `news_features.csv` using `session_date`, resulting in 1,989 trading sessions and 405 columns.
+- Removed the first 21 trading sessions due to insufficient historical price information.
+- Defined `target_up` as the dependent variable, indicating whether the Dow closed above its opening price.
+- Constructed an always-up classification benchmark and a constant probability benchmark based on the historical proportion of positive trading sessions.
+- Trained two regularized logistic regression models:
+  - **Price-only model:** Historical 1-day, 5-day, and 20-day returns and 5-day and 20-day volatility.
+  - **News-enhanced model:** The same historical price features, PCA-transformed news embeddings, four theme similarity scores, and three headline count features.
+- Applied standardization and PCA using training data only within each validation fold.
+- Used expanding-window validation to select model hyperparameters without accessing the final test period.
+
+### Expanding-Window Validation
+
+| Fold | Training Period | Validation Period |
+|---|---|---|
+| 1 | 2008–2010 | 2011 |
+| 2 | 2008–2011 | 2012 |
+| 3 | 2008–2012 | 2013 |
+| 4 | 2008–2013 | 2014 |
+| Final test (pending) | 2008–2014 | 2015–July 2016 |
+
+### Hyperparameter Optimization
+
+Hyperparameters were selected by minimizing average log loss across the four validation years.
+
+- Regularization parameter (`C`): 0.001, 0.01, 0.1, 1, 10
+- PCA components: 10, 20, 50, 100
+
+| Hyperparameter | Price Only | Price + News |
+|---|---:|---:|
+| Selected C | 0.001 | 0.001 |
+| Selected PCA components | N/A | 10 |
+| Total model features | 5 | 22 |
+
+Both models favored the strongest regularization tested, while the news-enhanced model selected the smallest number of PCA components tested. This suggests that greater model complexity did not improve validation performance within the tested configurations.
+
+### Validation Results (2011–2014)
+
+| Model | Accuracy | Brier Score | Log Loss |
+|---|---:|---:|---:|
+| Always Up / Constant Probability | 55.17% | 0.247680 | 0.688502 |
+| Price Only | 55.17% | 0.247700 | 0.688544 |
+| Price + News | 55
