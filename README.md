@@ -204,3 +204,46 @@ Both models favored the strongest regularization tested, while the news-enhanced
 | Always Up / Constant Probability | 55.17% | 0.247680 | 0.688502 |
 | Price Only | 55.17% | 0.247700 | 0.688544 |
 | Price + News | 55
+
+## Decision Optimization and Backtest (Person 4)
+
+### Trading rule
+
+- Buy the Dow at the open and sell at the close when the predicted probability is above the threshold; otherwise hold cash (earning zero).
+- Net daily return = invested fraction × (intraday return − round-trip cost) on active days, 0 otherwise. Returns are compounded.
+- Baseline: 0.05% round-trip cost, 100% of capital invested.
+
+### Threshold selection (2014 validation only)
+
+- Thresholds 0.50, 0.51, ..., 0.60, plus always-cash. No 2014 probability is above 0.60, so a coarser grid would barely test anything.
+- Each policy (price-only, price + news, and each of the five shuffled-news runs) gets its own threshold: the highest compounded 2014 net return whose daily volatility is within the limit.
+- Main volatility limit = 100% of 2014 always-long intraday volatility; 50% and 75% are sensitivity cases.
+- Ties go to lower volatility, then fewer trades, then the higher threshold.
+- Sensitivity cases change one assumption at a time from the baseline and re-choose thresholds on 2014: costs 0%, 0.025%, 0.10%, 0.20%; volatility limits 50%, 75%; 50% invested.
+- Value of news = Price + News cumulative net return minus Price Only cumulative net return under the same assumptions (`news_minus_price_return`).
+
+### Reproduction Instructions
+
+```bash
+python src/test_backtest.py            # unit checks
+python src/strategy_optimization.py    # choose thresholds on 2014 -> outputs/tables/selected_thresholds.csv
+python src/backtest.py                 # 2014 validation backtest, tables and figures
+python src/backtest.py --test          # final run only: also the 2015 - July 2016 test period
+```
+
+`--test` needs `outputs/predictions/test_predictions.csv` from Person 3, with the same columns as `validation_predictions_2014.csv`. It applies the saved rules without re-tuning. 2014 results are in-sample for the threshold choice; only the test period is an out-of-sample result.
+
+### Deliverables
+
+| File | Description |
+|---|---|
+| `src/backtest.py` | Strategy returns, metrics, backtest tables and figures |
+| `src/strategy_optimization.py` | Threshold grid, scenarios, 2014 threshold selection |
+| `src/test_backtest.py` | Checks for returns, compounding, drawdown, ties and the volatility limit |
+| `outputs/tables/selected_thresholds.csv` | Fixed rule per scenario and policy, with 2014 metrics |
+| `outputs/tables/strategy_results.csv` | Every strategy under baseline assumptions |
+| `outputs/tables/trading_cost_sensitivity.csv` | Results by trading cost |
+| `outputs/tables/risk_sensitivity.csv` | Results by volatility limit and capital invested |
+| `outputs/figures/cumulative_returns.png` | Cumulative net return, baseline |
+| `outputs/figures/drawdown_plot.png` | Drawdown from previous peak, baseline |
+| `outputs/figures/cost_sensitivity.png` | Net return by trading cost |
