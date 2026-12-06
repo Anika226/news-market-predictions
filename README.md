@@ -3,6 +3,16 @@
 15.780 final project. Can yesterday's news headlines help predict whether the
 Dow goes up today, and is acting on that prediction worth it after trading costs?
 
+## Project Stages
+
+| Stage | Data used | Status | Where |
+|---|---|---|---|
+| 1. Original experiment | 2008-2014 (validation 2011-2014) | Done | Person 1-4 sections |
+| 2. Extensions following TA feedback | 2008-2014 (validation 2011-2014) | Done | [Extensions Following TA Feedback](#extensions-following-ta-feedback) |
+| 3. Final held-out test | 2015 - July 2016 | **Not run yet** | [Final Held-Out Test Evaluation](#final-held-out-test-evaluation-not-run-yet) |
+
+Stages 1 and 2 are validation results only. No test-period predictions or results exist yet.
+
 ## Folders
 
 ```
@@ -363,12 +373,11 @@ returns as in the original run.
   and `use_sentiment` arguments whose defaults reproduce the original features.
 - Part 4 gained an `--extended` flag; the strategy, objective, constraints, costs, grid and
   metrics are unchanged.
-- No shuffled-news placebo was run for the three new models; the original placebo is kept as
-  the reference.
-- **Test period:** the 2015 - July 2016 test period has **not** been evaluated: no test
-  predictions exist, and the extension uses 2011-2014 only. Five models are now compared on
-  validation instead of two, so before running the test, the group should fix which models go
-  to the test (we suggest reporting all five) rather than pick the best validation model.
+- The original five shuffled-news placebo runs (original news features shuffled across
+  training days) are retained unchanged as the reference. No sentiment-specific placebo
+  (for example, shuffled sentiment features) was run.
+- The extension uses 2011-2014 only; the test period was not touched (see
+  [Final Held-Out Test Evaluation](#final-held-out-test-evaluation-not-run-yet)).
 
 ### Results: prediction quality (validation 2011-2014, 1,006 days)
 
@@ -387,22 +396,27 @@ returns as in the original run.
 - Removing prices (News Only vs Price + News) also barely changes anything.
 - Every model predicts "up" on at least 98.6% of days.
 
-**Is strong regularization the reason the probabilities barely move?** Partly, but it is
-chosen for a reason:
+**Is strong regularization the reason the probabilities barely move?** Partly, but it
+appears justified:
 
-- Every model selects C = 0.001, the strongest value in the grid. In the 2014 fold, the
-  coefficients on standardized features have an L2 norm of 0.04-0.07, and the largest single
-  coefficient is about 0.035 log-odds per standard deviation (`ret_1d` for the price models,
-  `duplicate_headline_count` for the news-only models). The sentiment coefficient is about
-  +0.01: a one-standard-deviation more positive news day raises the predicted probability by
-  about 0.25 percentage points.
+- Every model selects C = 0.001, the strongest value in the grid. Each feature is
+  standardized with its training-fold mean and standard deviation, so a coefficient is the
+  change in log-odds for a one-standard-deviation change in that feature. In the 2014 fold
+  the coefficients have an L2 norm of 0.04-0.07, and the largest is about 0.035 (`ret_1d`
+  for the price models, `duplicate_headline_count` for the news-only models).
+- The `sentiment_mean` coefficient is about +0.01 in both sentiment models. One standard
+  deviation of daily `sentiment_mean` in that training fold is 0.090 on the -1 to +1 scale,
+  so a day whose news is 0.09 more positive gets a predicted up-probability about 0.24-0.25
+  percentage points higher.
 - Weaker regularization does spread the probabilities out. For Price + News, the standard
   deviation rises from 0.013 at C = 0.001 to 0.062 at C = 10. But validation log loss gets
   worse at every step, from 0.6901 to 0.7039, and the same holds for all five models
   (`outputs/figures/extended_model_diagnostics.png`).
-- So the flat probabilities reflect a weak signal, not a regularization mistake. The
-  selected C sits at the edge of the grid, meaning validation prefers models even closer to
-  a constant. The grid was not changed.
+- Strong regularization therefore looks like the right choice for these features, not the
+  cause of the weak results. The selected C sits at the edge of the grid, so validation
+  prefers models even closer to a constant; the grid was not changed. This does not rule out
+  other modeling issues, such as the linear model, averaging headlines over a day, or the
+  choice of features.
 
 ### Results: investment performance (2014, thresholds chosen on 2014)
 
@@ -437,21 +451,28 @@ Cumulative net return by round-trip cost (thresholds re-chosen on 2014 for each 
 - The volatility limits (50%, 75%) never bind for the model strategies. Investing 50% halves
   every return.
 - The shuffled-news placebo beats every real model at every cost except 0.20%, where it
-  roughly ties Price + News (+0.28% vs +0.30%), so the small differences between models are
-  noise. All 2014 results are in-sample for the threshold choice.
+  roughly ties Price + News (+0.28% vs +0.30%).
+- The small positive returns do not establish a reliable trading edge. They come from 2-6
+  trades, the thresholds were chosen on the same 2014 data they are evaluated on, and the
+  shuffled-news placebo does better on average.
 
 ### Interpretation
 
-- **Hypothesis 1 (sentiment): not supported.** FinBERT sentiment gets a near-zero
-  coefficient, does not improve Brier score or log loss, and lowers the 2014 backtest return
-  (Price + News + Sentiment +0.38% vs Price + News +0.90%; News + Sentiment stays in cash).
-- **Hypothesis 2 (overlap with prices): not supported.** Without price features, the news
-  models predict just as poorly (News Only log loss 0.690164 vs 0.690121 for Price + News)
-  and do not trade profitably. Past returns cannot be hiding a news signal here, because the
-  price features carry almost no signal themselves (Price Only is no better than a constant).
-- **Overall:** the null result holds. At a daily open-to-close horizon, none of these news
-  representations predicts the Dow better than the base rate, and no model produces a
-  trading edge after costs.
+Neither hypothesis receives meaningful empirical support under our current setup. This does
+not disprove either one; a different sentiment model, headline source or time horizon could
+give a different answer.
+
+- **Hypothesis 1 (sentiment).** FinBERT sentiment gets a small coefficient, does not improve
+  Brier score or log loss, and does not improve the 2014 backtest (Price + News + Sentiment
+  +0.38% vs Price + News +0.90%; News + Sentiment stays in cash).
+- **Hypothesis 2 (overlap with prices).** Without price features, the news models predict
+  about as well as Price + News (News Only log loss 0.690164 vs 0.690121), which is still
+  worse than a constant, and they do not trade. Because the price features themselves carry
+  little signal (Price Only is no better than a constant), there is little room for past
+  returns to absorb a news signal in this data.
+- **Overall:** the original null result is unchanged. At a daily open-to-close horizon,
+  none of these models predicts the Dow better than the base rate in validation, and the
+  small validation trading returns are not evidence of an edge.
 
 ### Remaining limitations
 
@@ -468,10 +489,9 @@ Cumulative net return by round-trip cost (thresholds re-chosen on 2014 for each 
   companies or the economy.
 - **Small samples.** 252 days in the 2014 backtest, with 0-6 trades per model strategy, so the
   economic results have very little statistical power.
-- **Unfinished work.** The 2015 - July 2016 test period still needs
-  `test_predictions.csv` and `test_predictions_extended.csv` from Part 3 (train on 2008-2014
-  with the selected settings), followed by `python src/backtest.py --test` and
-  `python src/backtest.py --test --extended`.
+- **Placebo coverage.** Only the original shuffled-news placebo exists; there is no placebo
+  for the sentiment features.
+- **Unfinished work.** The final held-out test (below) has not been run.
 
 ### Reproduction Instructions
 
@@ -484,3 +504,31 @@ python src/test_backtest.py
 python src/strategy_optimization.py --extended    # Part 4
 python src/backtest.py --extended
 ```
+
+## Final Held-Out Test Evaluation (not run yet)
+
+**Status:** no test-period predictions or results have been generated.
+`outputs/predictions/test_predictions.csv` and `test_predictions_extended.csv` do not exist,
+and no model, threshold or assumption has been chosen using 2015 - July 2016 outcomes.
+
+**Plan:** evaluate all five prediction models once, on 2015 - July 2016, with everything fixed
+before test outcomes are accessed:
+
+- **Models:** Price Only, Price + News, News Only, News + Sentiment and Price + News +
+  Sentiment. All five are reported, not only the best validation model.
+- **Model settings:** the validation choices (C = 0.001 for all five; 10 PCA components for
+  the four news models), refit on 2008-2014 with scaling and PCA fit on 2008-2014 only.
+- **Trading rules:** the thresholds already saved in `selected_thresholds.csv` and
+  `selected_thresholds_extended.csv` (chosen on 2014), applied without re-tuning.
+- **Costs and risk limits:** the same baseline (0.05% round-trip, 100% invested) and the same
+  cost, volatility-limit and allocation scenarios.
+- **Reported alongside:** the constant-probability, always-long and buy-and-hold benchmarks,
+  and the original shuffled-news placebo.
+
+**Steps:**
+
+1. Part 3: add notebook cells that refit the five models on 2008-2014 with the settings
+   above and save `test_predictions.csv` and `test_predictions_extended.csv`, with the same
+   columns as the 2014 validation files.
+2. Part 4: `python src/backtest.py --test` and `python src/backtest.py --test --extended`.
+3. Report the test metrics and returns as they come out, whatever they show.
