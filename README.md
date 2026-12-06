@@ -9,9 +9,10 @@ Dow goes up today, and is acting on that prediction worth it after trading costs
 |---|---|---|---|
 | 1. Original experiment | 2008-2014 (validation 2011-2014) | Done | Person 1-4 sections |
 | 2. Extensions following TA feedback | 2008-2014 (validation 2011-2014) | Done | [Extensions Following TA Feedback](#extensions-following-ta-feedback) |
-| 3. Final held-out test | 2015 - July 2016 | **Not run yet** | [Final Held-Out Test Evaluation](#final-held-out-test-evaluation-not-run-yet) |
+| 3. Final held-out test | 2015 - July 2016 | Done | [Final Held-Out Test Evaluation](#final-held-out-test-evaluation) |
 
-Stages 1 and 2 are validation results only. No test-period predictions or results exist yet.
+Stages 1 and 2 are validation results. Stage 3 was run once, after all models, thresholds and
+assumptions were fixed, and is the only out-of-sample result.
 
 ## Folders
 
@@ -198,7 +199,7 @@ Kaggle. https://www.kaggle.com/aaron7sun/stocknews
 | 2 | 2008–2011 | 2012 |
 | 3 | 2008–2012 | 2013 |
 | 4 | 2008–2013 | 2014 |
-| Final test (pending) | 2008–2014 | 2015–July 2016 |
+| Final test (done, see [Final Held-Out Test Evaluation](#final-held-out-test-evaluation)) | 2008–2014 | 2015–July 2016 |
 
 ### Hyperparameter Optimization
 
@@ -249,6 +250,8 @@ The notebook needs `data/processed/sentiment_features.csv` for its final (extens
 | `outputs/tables/regularization_diagnostics.csv` | Selected C, number of inputs and 2014-fold coefficient sizes |
 | `outputs/predictions/validation_predictions_all_extended.csv`, `validation_predictions_2014_extended.csv` | Original columns plus `p_news_only`, `p_news_sentiment`, `p_combined_sentiment` |
 | `outputs/figures/extended_model_diagnostics.png` | Probability distributions, log loss and probability spread by C |
+| `outputs/predictions/test_predictions.csv`, `test_predictions_extended.csv` | Final test probabilities, 2015 - July 2016 (models refit on 2008-2014) |
+| `outputs/tables/test_model_comparison.csv` | Final test metrics, all models and placebo runs |
 
 ## Decision Optimization and Backtest (Person 4)
 
@@ -282,6 +285,8 @@ python src/backtest.py --extended                # *_extended tables and figures
 `--test` needs `outputs/predictions/test_predictions.csv` from Person 3, with the same columns as `validation_predictions_2014.csv` (with `--extended`, `test_predictions_extended.csv` with the same columns as `validation_predictions_2014_extended.csv`). It applies the saved rules without re-tuning. 2014 results are in-sample for the threshold choice; only the test period is an out-of-sample result.
 
 `--extended` adds the News Only, News + Sentiment and Price + News + Sentiment policies. Everything else is identical, and every output gets an `_extended` suffix, so the original files are never overwritten.
+
+The saved tables and figures were produced with `--test`, so they show the 2014 validation and the 2015 - July 2016 test side by side (see [Final Held-Out Test Evaluation](#final-held-out-test-evaluation)).
 
 ### Deliverables
 
@@ -376,8 +381,8 @@ returns as in the original run.
 - The original five shuffled-news placebo runs (original news features shuffled across
   training days) are retained unchanged as the reference. No sentiment-specific placebo
   (for example, shuffled sentiment features) was run.
-- The extension uses 2011-2014 only; the test period was not touched (see
-  [Final Held-Out Test Evaluation](#final-held-out-test-evaluation-not-run-yet)).
+- The extension uses 2011-2014 only; the test period was not touched until all settings were
+  fixed (see [Final Held-Out Test Evaluation](#final-held-out-test-evaluation)).
 
 ### Results: prediction quality (validation 2011-2014, 1,006 days)
 
@@ -491,7 +496,7 @@ give a different answer.
   economic results have very little statistical power.
 - **Placebo coverage.** Only the original shuffled-news placebo exists; there is no placebo
   for the sentiment features.
-- **Unfinished work.** The final held-out test (below) has not been run.
+- **Single test period.** The final test (below) is one 18-month period with 378 days.
 
 ### Reproduction Instructions
 
@@ -505,30 +510,102 @@ python src/strategy_optimization.py --extended    # Part 4
 python src/backtest.py --extended
 ```
 
-## Final Held-Out Test Evaluation (not run yet)
+## Final Held-Out Test Evaluation
 
-**Status:** no test-period predictions or results have been generated.
-`outputs/predictions/test_predictions.csv` and `test_predictions_extended.csv` do not exist,
-and no model, threshold or assumption has been chosen using 2015 - July 2016 outcomes.
+### Fixed before test outcomes were accessed
 
-**Plan:** evaluate all five prediction models once, on 2015 - July 2016, with everything fixed
-before test outcomes are accessed:
-
-- **Models:** Price Only, Price + News, News Only, News + Sentiment and Price + News +
-  Sentiment. All five are reported, not only the best validation model.
-- **Model settings:** the validation choices (C = 0.001 for all five; 10 PCA components for
-  the four news models), refit on 2008-2014 with scaling and PCA fit on 2008-2014 only.
-- **Trading rules:** the thresholds already saved in `selected_thresholds.csv` and
-  `selected_thresholds_extended.csv` (chosen on 2014), applied without re-tuning.
+- **Models:** all five (Price Only, Price + News, News Only, News + Sentiment, Price + News +
+  Sentiment) are reported, not only the best validation model.
+- **Model settings:** the validation choices (C = 0.001 for all five; 10 PCA components for the
+  news models), refit on 2008-2014 (1,590 sessions) with scaling and PCA fit on 2008-2014 only.
+- **Trading rules:** the thresholds saved in `selected_thresholds.csv` and
+  `selected_thresholds_extended.csv` (chosen on 2014), applied without re-tuning;
+  `strategy_optimization.py` was not re-run.
 - **Costs and risk limits:** the same baseline (0.05% round-trip, 100% invested) and the same
   cost, volatility-limit and allocation scenarios.
 - **Reported alongside:** the constant-probability, always-long and buy-and-hold benchmarks,
-  and the original shuffled-news placebo.
+  the shuffled-news placebo (refit on shuffled 2008-2014 news) and delayed news.
 
-**Steps:**
+Test predictions are produced by the final cells of `notebooks/03_prediction_models.ipynb`
+(Person 3). The Part 4 tables and figures now show the 2014 validation and the test period side
+by side; the 2014 rows are unchanged.
 
-1. Part 3: add notebook cells that refit the five models on 2008-2014 with the settings
-   above and save `test_predictions.csv` and `test_predictions_extended.csv`, with the same
-   columns as the 2014 validation files.
-2. Part 4: `python src/backtest.py --test` and `python src/backtest.py --test --extended`.
-3. Report the test metrics and returns as they come out, whatever they show.
+### Prediction quality (2015 - July 2016, 378 days)
+
+| Model | Accuracy | Brier Score | Log Loss |
+|---|---:|---:|---:|
+| Constant Probability | 51.59% | 0.250689 | 0.694535 |
+| Price Only | 51.59% | 0.250447 | 0.694048 |
+| Price + News | 51.85% | 0.250211 | 0.693579 |
+| News Only | 51.85% | 0.250608 | 0.694377 |
+| News + Sentiment | 51.85% | 0.250342 | 0.693838 |
+| Price + News + Sentiment | 51.85% | 0.249911 | 0.692969 |
+| Shuffled News (mean of 5) | 51.48% | 0.250293 | 0.693743 |
+| Delayed News | 51.59% | 0.250882 | 0.694930 |
+
+- Up days fell to 51.6% of test days, from 54.7% in 2008-2014, so every accuracy is lower than
+  in validation.
+- Unlike in validation, all five models have slightly lower log loss than the constant
+  probability; Price + News + Sentiment is lowest. The gains are at most 0.0016, and the
+  accuracy gain is one day out of 378.
+- Two of the five shuffled-news runs beat every real model (log loss 0.691877 and 0.692767),
+  so the differences are within the range the placebo produces by chance.
+- Adding sentiment lowers test log loss slightly in both comparisons (the opposite sign to
+  validation); removing prices raises it slightly. Both changes are within the placebo range.
+
+### Investment performance (2015 - July 2016, thresholds chosen on 2014)
+
+Baseline (0.05% round-trip cost, 100% invested):
+
+| Strategy | Threshold | Cumulative net return | Daily volatility | Max drawdown | Trades | Avg net return per trade |
+|---|---:|---:|---:|---:|---:|---:|
+| Always Long (intraday) | - | -17.22% | 0.936% | -24.32% | 378 | -0.046% |
+| Price Only | 0.56 | -7.81% | 0.292% | -8.54% | 13 | -0.613% |
+| Price + News | 0.58 | 0.00% | 0.000% | 0.00% | 0 | - |
+| News Only | cash | 0.00% | 0.000% | 0.00% | 0 | - |
+| News + Sentiment | cash | 0.00% | 0.000% | 0.00% | 0 | - |
+| Price + News + Sentiment | 0.59 | 0.00% | 0.000% | 0.00% | 0 | - |
+| Shuffled News (mean of 5) | - | -5.07% | 0.294% | -7.63% | 59 | -0.289% |
+| Buy and Hold (includes overnight) | - | +0.66% | 0.973% | -14.48% | 1 | - |
+
+Cumulative net return by round-trip cost (thresholds re-chosen on 2014 for each cost):
+
+| Strategy | 0% | 0.025% | 0.05% | 0.10% | 0.20% |
+|---|---:|---:|---:|---:|---:|
+| Always Long (intraday) | 0.00% | -9.02% | -17.22% | -31.49% | -53.08% |
+| Price Only | -0.70% | -9.54% | -7.81% | 0.00% | 0.00% |
+| Price + News | -0.22% | 0.00% | 0.00% | 0.00% | 0.00% |
+| News Only | -0.22% | -9.10% | 0.00% | 0.00% | 0.00% |
+| News + Sentiment | -0.22% | -6.06% | 0.00% | 0.00% | 0.00% |
+| Price + News + Sentiment | -0.22% | +6.74% | 0.00% | 0.00% | 0.00% |
+| Shuffled News (mean of 5) | -2.26% | -5.38% | -5.07% | -3.57% | -4.01% |
+
+- At the baseline cost, the highest test probabilities (0.579 for Price + News, 0.583 for
+  Price + News + Sentiment) never reach the 2014 thresholds (0.58 and 0.59), so every news
+  strategy stays in cash. Price Only trades 13 times and loses 7.81%.
+- Staying in cash beats always-long (-17.22%) only because it avoids trading, not because it
+  predicts anything.
+- The one positive model result (Price + News + Sentiment, +6.74% at a 0.025% cost, 223 trades)
+  is not robust: it is -0.22% at zero cost and 0.00% at every higher cost, and News Only and
+  News + Sentiment lose at the same cost.
+- The volatility limits do not change any model strategy; investing 50% halves the Price Only
+  loss (-3.94%).
+
+### Conclusion
+
+The out-of-sample test agrees with validation. No model predicts the Dow's open-to-close
+direction meaningfully better than chance or than the shuffled-news placebo, and no model
+produces a trading edge after costs. Neither TA hypothesis receives meaningful empirical
+support, while the limitations above (no timestamps, daily horizon, FinBERT on world news)
+still apply.
+
+### Reproduction Instructions
+
+```bash
+jupyter nbconvert --to notebook --execute --inplace notebooks/03_prediction_models.ipynb   # also writes test predictions
+python src/backtest.py --test               # original models, thresholds from selected_thresholds.csv
+python src/backtest.py --test --extended    # all five models, thresholds from selected_thresholds_extended.csv
+```
+
+Do not re-run `strategy_optimization.py` before `--test`; the thresholds must stay the ones
+chosen on 2014.

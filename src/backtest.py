@@ -235,8 +235,9 @@ if __name__ == "__main__":
 
     main_strategies = ~results["strategy"].str.startswith("Shuffled News (seed")
     results[results["analysis"] == "baseline"].to_csv(f"outputs/tables/strategy_results{suffix}.csv", index=False)
+    period_order = {period: i for i, period in enumerate(periods)}
     cost_results = results[results["analysis"].isin(["baseline", "cost"]) & main_strategies].sort_values(
-        ["period", "cost"], kind="stable")
+        ["period", "cost"], key=lambda col: col.map(period_order) if col.name == "period" else col, kind="stable")
     cost_results.to_csv(f"outputs/tables/trading_cost_sensitivity{suffix}.csv", index=False)
     results[results["analysis"].isin(["baseline", "volatility", "allocation"]) & main_strategies].to_csv(
         f"outputs/tables/risk_sensitivity{suffix}.csv", index=False)
