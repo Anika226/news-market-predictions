@@ -77,6 +77,7 @@ Loading tip: `pd.read_csv("data/processed/session_master.csv", parse_dates=["ses
 - Computed average cosine similarity between headlines and four fixed thematic phrases.
 - Constructed a delayed-news dataset by shifting all news features forward by one additional trading session.
 - Implemented reusable scaling and PCA functions to be fitted exclusively on training observations within each validation fold.
+- After TA feedback, added daily FinBERT sentiment features in a separate file, so `news_features.csv` is unchanged (see [Extensions Following TA Feedback](#extensions-following-ta-feedback)).
 
 ### Data Summary
 
@@ -117,6 +118,10 @@ Theme features measure semantic similarity, not sentiment or expected market imp
 | `src/plot_news_features.py` | Development-period feature visualizations |
 | `src/validate_news_features.py` | Data quality and integration checks |
 | `outputs/figures/news_feature_overview.png` | Four-panel news feature overview |
+| `data/processed/sentiment_features.csv` | Daily FinBERT sentiment features (1,989 × 3), TA-feedback extension |
+| `src/sentiment_features.py` | FinBERT headline scoring (batched, cached) and daily aggregation |
+| `src/test_sentiment_features.py` | Checks for the daily sentiment aggregation |
+| `outputs/tables/sentiment_headline_sample.csv` | Most positive, most negative and random development-period headlines with their scores |
 
 ### Reproduction Instructions
 
@@ -128,9 +133,11 @@ python src/news_features.py
 python src/pca_features.py
 python src/plot_news_features.py
 python src/validate_news_features.py
+python src/sentiment_features.py        # TA-feedback extension
+python src/test_sentiment_features.py
 ```
 
-Individual headline embeddings are cached locally in `.cache/news_features/` to avoid unnecessary recomputation. The cache is excluded from version control.
+Individual headline embeddings and FinBERT probabilities are cached locally in `.cache/news_features/` to avoid unnecessary recomputation. The cache is excluded from version control. The first FinBERT run downloads the model (about 440 MB) and took about 17 minutes on an Apple-silicon GPU; later runs take seconds.
 
 ### Handoff to Person 3
 
@@ -144,6 +151,7 @@ Individual headline embeddings are cached locally in `.cache/news_features/` to 
 - Use consistent eligible trading dates when comparing prediction models.
 - Account for missing historical price features before fitting models.
 - Preserve the original development and test splits.
+- Sentiment features (`sentiment_mean`, `neutral_prob_mean`) are in `sentiment_features.csv`; merge on `session_date` like the other files.
 
 Both datasets passed all dimensionality, completeness, date alignment, feature validity, and integration checks.
 
@@ -203,7 +211,34 @@ Both models favored the strongest regularization tested, while the news-enhanced
 |---|---:|---:|---:|
 | Always Up / Constant Probability | 55.17% | 0.247680 | 0.688502 |
 | Price Only | 55.17% | 0.247700 | 0.688544 |
-| Price + News | 55
+| Price + News | 55.37% | 0.248479 | 0.690121 |
+| Shuffled News (mean of 5 seeds) | 55.21% | 0.247898 | 0.688944 |
+| Delayed News | 55.17% | 0.248832 | 0.690828 |
+
+Neither model beats the constant-probability benchmark on Brier score or log loss. Three more models (news only, news + sentiment, price + news + sentiment) are compared in [Extensions Following TA Feedback](#extensions-following-ta-feedback).
+
+### Reproduction Instructions
+
+```bash
+jupyter nbconvert --to notebook --execute --inplace notebooks/03_prediction_models.ipynb
+```
+
+The notebook needs `data/processed/sentiment_features.csv` for its final (extension) cells. Re-running it in a different Python environment can change the last digits of the saved results (differences below 1e-14).
+
+### Deliverables
+
+| File | Description |
+|---|---|
+| `notebooks/03_prediction_models.ipynb` | Features, expanding-window validation, hyperparameter grids, placebo and delayed-news checks, extension models |
+| `outputs/tables/validation_model_comparison.csv` | Original validation metrics |
+| `outputs/tables/price_hyperparameter_results.csv`, `combined_hyperparameter_results.csv` | Original hyperparameter grids |
+| `outputs/tables/selected_hyperparameters.csv` | Original selected C and PCA components |
+| `outputs/predictions/validation_predictions_all.csv`, `validation_predictions_2014.csv` | Original validation probabilities (2011-2014 and 2014 only) |
+| `outputs/tables/extended_validation_model_comparison.csv` | Metrics and probability distributions, all five models |
+| `outputs/tables/extended_hyperparameter_results.csv` | Hyperparameter grids with probability spread, all five models |
+| `outputs/tables/regularization_diagnostics.csv` | Selected C, number of inputs and 2014-fold coefficient sizes |
+| `outputs/predictions/validation_predictions_all_extended.csv`, `validation_predictions_2014_extended.csv` | Original columns plus `p_news_only`, `p_news_sentiment`, `p_combined_sentiment` |
+| `outputs/figures/extended_model_diagnostics.png` | Probability distributions, log loss and probability spread by C |
 
 ## Decision Optimization and Backtest (Person 4)
 
@@ -229,9 +264,14 @@ python src/test_backtest.py            # unit checks
 python src/strategy_optimization.py    # choose thresholds on 2014 -> outputs/tables/selected_thresholds.csv
 python src/backtest.py                 # 2014 validation backtest, tables and figures
 python src/backtest.py --test          # final run only: also the 2015 - July 2016 test period
+
+python src/strategy_optimization.py --extended   # TA-feedback models -> selected_thresholds_extended.csv
+python src/backtest.py --extended                # *_extended tables and figures
 ```
 
-`--test` needs `outputs/predictions/test_predictions.csv` from Person 3, with the same columns as `validation_predictions_2014.csv`. It applies the saved rules without re-tuning. 2014 results are in-sample for the threshold choice; only the test period is an out-of-sample result.
+`--test` needs `outputs/predictions/test_predictions.csv` from Person 3, with the same columns as `validation_predictions_2014.csv` (with `--extended`, `test_predictions_extended.csv` with the same columns as `validation_predictions_2014_extended.csv`). It applies the saved rules without re-tuning. 2014 results are in-sample for the threshold choice; only the test period is an out-of-sample result.
+
+`--extended` adds the News Only, News + Sentiment and Price + News + Sentiment policies. Everything else is identical, and every output gets an `_extended` suffix, so the original files are never overwritten.
 
 ### Deliverables
 
@@ -247,3 +287,200 @@ python src/backtest.py --test          # final run only: also the 2015 - July 20
 | `outputs/figures/cumulative_returns.png` | Cumulative net return, baseline |
 | `outputs/figures/drawdown_plot.png` | Drawdown from previous peak, baseline |
 | `outputs/figures/cost_sensitivity.png` | Net return by trading cost |
+| `outputs/tables/*_extended.csv`, `outputs/figures/*_extended.png` | Same tables and figures including the TA-feedback models |
+
+## Extensions Following TA Feedback
+
+### Original finding
+
+In the original experiment, adding news to the price model did not help. Price + News was
+slightly more accurate (55.37% vs 55.17%, two more correct days out of 1,006) but had a worse
+Brier score and log loss, and neither model beat a constant probability. In the 2014
+backtest, Price + News made +0.90% on 4 trades, less than the shuffled-news placebo (+1.85% on
+average). Those results are kept unchanged above; everything in this section is the revised
+experiment and is saved in separate `*_extended` or new files.
+
+### The TA's two hypotheses
+
+1. **Sentiment.** Embeddings and theme scores capture *what* the news is about, not whether it
+   is good or bad for markets. An oil shortage starting and an oil shortage ending can have
+   similar theme scores but opposite market effects.
+2. **Overlap with prices.** The news may already be reflected in past returns, so price features
+   could absorb whatever the news features carry. If so, a model without price features should
+   rely more on news.
+
+### New sentiment features (Part 2)
+
+- Each of the 72,083 cleaned headlines is scored by pretrained FinBERT (`ProsusAI/finbert`),
+  which gives positive, negative and neutral probabilities. No fitting is involved, so there is
+  no leakage.
+- Headline sentiment = positive probability - negative probability (from -1 to +1).
+- Daily features use the existing headline-to-session mapping (repeated headlines kept, as for
+  the other news features):
+  - `sentiment_mean`: mean headline sentiment for the session
+  - `neutral_prob_mean`: mean neutral probability for the session
+- Inference is batched (64 headlines) and cached in `.cache/news_features/`.
+- Development period (2008-2014): 51% of headlines are mostly negative, 44% mostly neutral and
+  5% mostly positive. Daily `sentiment_mean` averages -0.37 (standard deviation 0.09) and daily
+  `neutral_prob_mean` averages 0.44 (standard deviation 0.07).
+- A manual check of `outputs/tables/sentiment_headline_sample.csv` looks reasonable for
+  economic headlines ("China says its economy expanded by 8.7%" is positive, strikes and
+  missile shipments are negative). FinBERT does misread some world news, though: it treats
+  falling numbers as bad, so "Known cases of the Guinea Worm tropical disease drop to 542"
+  and "Aids-related deaths are at the lowest level" are among the most negative headlines.
+
+### Additional prediction models (Part 3)
+
+| Model | Inputs | Purpose |
+|---|---|---|
+| 1. Price Only | 5 price features | Original |
+| 2. Price + News | price + 10 embedding PCs + 4 themes + 3 counts | Original |
+| 3. News Only | embedding PCs + themes + counts | Hypothesis 2: does news do better once prices are removed? |
+| 4. News + Sentiment | model 3 + 2 sentiment features | Hypothesis 1 without prices (compare with 3) |
+| 5. Price + News + Sentiment | model 2 + 2 sentiment features | Hypothesis 1 with prices (compare with 2) |
+
+- Same framework as the original models: standardized logistic regression, PCA on the
+  embeddings only, scaling and PCA fit on each training fold, the same C grid (0.001-10) and
+  PCA grid (10-100), selection by mean log loss over the four expanding-window folds.
+- Identical evaluation dates for every model: the same 1,968 sessions (the first 21 sessions
+  are dropped even for the news-only models) and the same 1,006 validation days, 2011-2014.
+- The shared code reproduces the original Price + News grid and predictions exactly; the
+  notebook checks this with assertions.
+
+### How Part 4 evaluates the new predictions
+
+`--extended` runs the existing Part 4 code on `validation_predictions_2014_extended.csv`, with
+the same trading rule, threshold grid (0.50-0.60 or cash), selection on 2014 net return
+within the volatility limit, tie-breaking, costs, risk scenarios, benchmarks and the original
+five shuffled-news placebo runs. The original policies get exactly the same thresholds and
+returns as in the original run.
+
+### Methodological changes from the original proposal
+
+- Two new daily features (FinBERT sentiment), stored in a separate file; existing features
+  unchanged.
+- Three new models; `prepare_combined_features` in the notebook gained optional `use_price`
+  and `use_sentiment` arguments whose defaults reproduce the original features.
+- Part 4 gained an `--extended` flag; the strategy, objective, constraints, costs, grid and
+  metrics are unchanged.
+- No shuffled-news placebo was run for the three new models; the original placebo is kept as
+  the reference.
+- **Test period:** the 2015 - July 2016 test period has **not** been evaluated: no test
+  predictions exist, and the extension uses 2011-2014 only. Five models are now compared on
+  validation instead of two, so before running the test, the group should fix which models go
+  to the test (we suggest reporting all five) rather than pick the best validation model.
+
+### Results: prediction quality (validation 2011-2014, 1,006 days)
+
+| Model | Selected C | PCs | Accuracy | Brier Score | Log Loss | Std of probability | Probability range |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Always Up / Constant Probability | - | - | 55.17% | 0.247680 | 0.688502 | 0.0044 | 0.535-0.546 |
+| Price Only | 0.001 | - | 55.17% | 0.247700 | 0.688544 | 0.0074 | 0.508-0.563 |
+| Price + News | 0.001 | 10 | 55.37% | 0.248479 | 0.690121 | 0.0168 | 0.474-0.597 |
+| News Only | 0.001 | 10 | 55.37% | 0.248504 | 0.690164 | 0.0160 | 0.463-0.580 |
+| News + Sentiment | 0.001 | 10 | 55.47% | 0.248531 | 0.690219 | 0.0161 | 0.467-0.584 |
+| Price + News + Sentiment | 0.001 | 10 | 55.47% | 0.248498 | 0.690160 | 0.0169 | 0.477-0.596 |
+
+- No model beats the constant probability on Brier score or log loss.
+- Adding sentiment changes log loss by less than 0.0001 (slightly worse in both comparisons)
+  and adds one correct day out of 1,006.
+- Removing prices (News Only vs Price + News) also barely changes anything.
+- Every model predicts "up" on at least 98.6% of days.
+
+**Is strong regularization the reason the probabilities barely move?** Partly, but it is
+chosen for a reason:
+
+- Every model selects C = 0.001, the strongest value in the grid. In the 2014 fold, the
+  coefficients on standardized features have an L2 norm of 0.04-0.07, and the largest single
+  coefficient is about 0.035 log-odds per standard deviation (`ret_1d` for the price models,
+  `duplicate_headline_count` for the news-only models). The sentiment coefficient is about
+  +0.01: a one-standard-deviation more positive news day raises the predicted probability by
+  about 0.25 percentage points.
+- Weaker regularization does spread the probabilities out. For Price + News, the standard
+  deviation rises from 0.013 at C = 0.001 to 0.062 at C = 10. But validation log loss gets
+  worse at every step, from 0.6901 to 0.7039, and the same holds for all five models
+  (`outputs/figures/extended_model_diagnostics.png`).
+- So the flat probabilities reflect a weak signal, not a regularization mistake. The
+  selected C sits at the edge of the grid, meaning validation prefers models even closer to
+  a constant. The grid was not changed.
+
+### Results: investment performance (2014, thresholds chosen on 2014)
+
+Baseline (0.05% round-trip cost, 100% invested):
+
+| Strategy | Threshold | Cumulative net return | Daily volatility | Max drawdown | Trades | Avg net return per trade |
+|---|---:|---:|---:|---:|---:|---:|
+| Always Long (intraday) | - | -5.34% | 0.677% | -11.97% | 252 | -0.020% |
+| Price Only | 0.56 | +0.21% | 0.086% | -0.66% | 6 | +0.036% |
+| Price + News | 0.58 | +0.90% | 0.068% | -0.46% | 4 | +0.227% |
+| News Only | cash | 0.00% | 0.000% | 0.00% | 0 | - |
+| News + Sentiment | cash | 0.00% | 0.000% | 0.00% | 0 | - |
+| Price + News + Sentiment | 0.59 | +0.38% | 0.061% | -0.46% | 2 | +0.193% |
+| Shuffled News (mean of 5) | - | +1.85% | 0.167% | -2.10% | 31.4 | +0.082% |
+| Buy and Hold (includes overnight) | - | +7.46% | 0.686% | -7.31% | 1 | - |
+
+Cumulative net return by round-trip cost (thresholds re-chosen on 2014 for each cost):
+
+| Strategy | 0% | 0.025% | 0.05% | 0.10% | 0.20% |
+|---|---:|---:|---:|---:|---:|
+| Always Long (intraday) | +7.37% | +0.81% | -5.34% | -16.56% | -35.16% |
+| Price Only | +7.37% | +0.81% | +0.21% | 0.00% | 0.00% |
+| Price + News | +7.49% | +1.01% | +0.90% | +0.70% | +0.30% |
+| News Only | +7.49% | +0.98% | 0.00% | 0.00% | 0.00% |
+| News + Sentiment | +7.49% | +1.15% | 0.00% | 0.00% | 0.00% |
+| Price + News + Sentiment | +7.49% | +1.18% | +0.38% | +0.28% | +0.08% |
+| Shuffled News (mean of 5) | +8.43% | +3.82% | +1.85% | +0.98% | +0.28% |
+
+- At zero cost, every model trades on almost every day and simply tracks Always Long.
+- At realistic costs, the news-only models never trade, and Price + News + Sentiment makes
+  less than the original Price + News.
+- The volatility limits (50%, 75%) never bind for the model strategies. Investing 50% halves
+  every return.
+- The shuffled-news placebo beats every real model at every cost except 0.20%, where it
+  roughly ties Price + News (+0.28% vs +0.30%), so the small differences between models are
+  noise. All 2014 results are in-sample for the threshold choice.
+
+### Interpretation
+
+- **Hypothesis 1 (sentiment): not supported.** FinBERT sentiment gets a near-zero
+  coefficient, does not improve Brier score or log loss, and lowers the 2014 backtest return
+  (Price + News + Sentiment +0.38% vs Price + News +0.90%; News + Sentiment stays in cash).
+- **Hypothesis 2 (overlap with prices): not supported.** Without price features, the news
+  models predict just as poorly (News Only log loss 0.690164 vs 0.690121 for Price + News)
+  and do not trade profitably. Past returns cannot be hiding a news signal here, because the
+  price features carry almost no signal themselves (Price Only is no better than a constant).
+- **Overall:** the null result holds. At a daily open-to-close horizon, none of these news
+  representations predicts the Dow better than the base rate, and no model produces a
+  trading edge after costs.
+
+### Remaining limitations
+
+- **No precise headline timestamps.** Headlines only have a calendar date, so each one is
+  assigned to the next trading session. This avoids look-ahead, but news released during or
+  right after a session is likely priced in before the next open. In this dataset the open is
+  almost the previous close, so that overnight move cannot be separated out.
+- **Horizon.** News may move prices within minutes or hours; a daily open-to-close target
+  cannot capture that, and this project deliberately does not use intraday data.
+- **Sentiment model.** FinBERT was trained on financial text, not Reddit world news, and
+  misreads direction words in non-financial stories. Averaging about 36 headlines a day also
+  smooths out individual stories.
+- **Headline source.** The top 25 r/worldnews headlines per day are mostly not about US
+  companies or the economy.
+- **Small samples.** 252 days in the 2014 backtest, with 0-6 trades per model strategy, so the
+  economic results have very little statistical power.
+- **Unfinished work.** The 2015 - July 2016 test period still needs
+  `test_predictions.csv` and `test_predictions_extended.csv` from Part 3 (train on 2008-2014
+  with the selected settings), followed by `python src/backtest.py --test` and
+  `python src/backtest.py --test --extended`.
+
+### Reproduction Instructions
+
+```bash
+pip install -r requirements.txt
+python src/sentiment_features.py                  # Part 2: FinBERT sentiment (cached after the first run)
+python src/test_sentiment_features.py
+jupyter nbconvert --to notebook --execute --inplace notebooks/03_prediction_models.ipynb   # Part 3
+python src/test_backtest.py
+python src/strategy_optimization.py --extended    # Part 4
+python src/backtest.py --extended
+```

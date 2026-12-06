@@ -1,6 +1,7 @@
 """Choose each policy's probability threshold using the 2014 validation predictions only.
 
 Run from the project folder:   python src/strategy_optimization.py
+                               python src/strategy_optimization.py --extended   (TA-feedback models)
 
 For every scenario, each policy gets the threshold with the highest compounded 2014 net
 return whose daily volatility stays within the limit. Ties go to lower volatility, then
@@ -13,11 +14,14 @@ Scenarios = the baseline plus one changed assumption at a time:
   capital invested   50%
 
 Creates
-  outputs/tables/selected_thresholds.csv   fixed rules used by backtest.py
+  outputs/tables/selected_thresholds.csv            fixed rules used by backtest.py
+  outputs/tables/selected_thresholds_extended.csv   same, with --extended
 """
+import argparse
+
 import pandas as pd
 
-from backtest import ALWAYS_CASH, POLICIES, VALIDATION_FILE, performance, strategy_returns
+from backtest import ALWAYS_CASH, experiment_files, performance, strategy_returns
 
 THRESHOLDS = [round(0.50 + 0.01 * i, 2) for i in range(11)] + [ALWAYS_CASH]   # 0.50, 0.51, ..., 0.60, cash
 
@@ -62,7 +66,11 @@ def select_threshold(probabilities, intraday_return, cost, vol_limit, invested_f
 
 
 if __name__ == "__main__":
-    validation = pd.read_csv(VALIDATION_FILE, parse_dates=["session_date"])
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--extended", action="store_true", help="use the TA-feedback models and _extended files")
+    files = experiment_files(parser.parse_args().extended)
+
+    validation = pd.read_csv(files["validation"], parse_dates=["session_date"])
     assert validation["session_date"].dt.year.eq(2014).all(), "threshold selection must use 2014 only"
 
     # Limits are shares of the 2014 always-long volatility at 100% invested (cost does not change it).
@@ -71,7 +79,7 @@ if __name__ == "__main__":
     rows = []
     for scenario in make_scenarios():
         vol_limit = scenario["vol_limit_share"] * always_long_volatility
-        for policy, column in POLICIES.items():
+        for policy, column in files["policies"].items():
             best = select_threshold(validation[column], validation["intraday_return"],
                                     scenario["cost"], vol_limit, scenario["invested_fraction"])
             rows.append({
@@ -81,6 +89,6 @@ if __name__ == "__main__":
             })
 
     selected = pd.DataFrame(rows)
-    selected.to_csv("outputs/tables/selected_thresholds.csv", index=False)
+    selected.to_csv(files["thresholds"], index=False)
     print(selected[["scenario", "policy", "threshold", "validation_cumulative_return",
                     "validation_daily_volatility", "validation_n_trades"]].to_string(index=False))

@@ -3,3 +3,6 @@ matplotlib
 numpy
 sentence-transformers
 scikit-learn
+torch
+transformers
+jupyter

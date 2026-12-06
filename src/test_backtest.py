@@ -5,7 +5,7 @@ Run from the project folder:   python src/test_backtest.py
 import numpy as np
 import pandas as pd
 
-from backtest import ALWAYS_CASH, performance, strategy_returns, wealth_and_drawdown
+from backtest import ALWAYS_CASH, experiment_files, performance, strategy_returns, wealth_and_drawdown
 from strategy_optimization import select_threshold
 
 
@@ -43,6 +43,13 @@ def test_volatility_limit_excludes_riskier_thresholds():
     assert unlimited["threshold"] == 0.50                         # trades all four days, highest return
     assert limited["threshold"] == 0.55                           # only the two calm days fit the limit
     assert limited["daily_volatility"] <= 0.01
+
+
+def test_extended_run_keeps_original_policies_and_writes_separate_files():
+    original, extended = experiment_files(), experiment_files(extended=True)
+    assert original["policies"].items() <= extended["policies"].items()
+    for key in ["validation", "test", "thresholds"]:
+        assert original[key] != extended[key]
 
 
 if __name__ == "__main__":
