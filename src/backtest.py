@@ -1,8 +1,10 @@
 """Backtest the trading rules chosen by strategy_optimization.py.
 
 Run from the project folder, after strategy_optimization.py:
-    python src/backtest.py          2014 validation only
-    python src/backtest.py --test   also the 2015 - July 2016 test period (final run only)
+    python src/backtest.py              2014 validation only
+    python src/backtest.py --test       also the 2015 - July 2016 test period (final run only)
+    python src/backtest.py --extended   same, for the TA-feedback models (adds news-only and
+                                        sentiment models); every output file gets an _extended suffix
 
 Rule: buy the Dow at the open and sell at the close when the predicted probability
 of an up day is above the threshold, otherwise hold cash (earning zero).
@@ -15,6 +17,7 @@ Creates
   outputs/figures/cumulative_returns.png
   outputs/figures/drawdown_plot.png
   outputs/figures/cost_sensitivity.png
+  (with --extended, the same files with an _extended suffix)
 """
 import argparse
 
@@ -22,17 +25,31 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-VALIDATION_FILE = "outputs/predictions/validation_predictions_2014.csv"
-TEST_FILE = "outputs/predictions/test_predictions.csv"
-THRESHOLD_FILE = "outputs/tables/selected_thresholds.csv"
-
 SHUFFLE_SEEDS = [42, 43, 44, 45, 46]
 POLICIES = {
     "Price Only": "p_price",
     "Price + News": "p_combined",
     **{f"Shuffled News (seed {seed})": f"p_shuffled_{seed}" for seed in SHUFFLE_SEEDS},
 }
+EXTENDED_POLICIES = {
+    **POLICIES,
+    "News Only": "p_news_only",
+    "News + Sentiment": "p_news_sentiment",
+    "Price + News + Sentiment": "p_combined_sentiment",
+}
 ALWAYS_CASH = 1.0   # probabilities are never above 1, so this threshold never trades
+
+
+def experiment_files(extended=False):
+    """Policies and file paths; the extended run writes *_extended files so the original results stay unchanged."""
+    suffix = "_extended" if extended else ""
+    return {
+        "suffix": suffix,
+        "policies": EXTENDED_POLICIES if extended else POLICIES,
+        "validation": f"outputs/predictions/validation_predictions_2014{suffix}.csv",
+        "test": f"outputs/predictions/test_predictions{suffix}.csv",
+        "thresholds": f"outputs/tables/selected_thresholds{suffix}.csv",
+    }
 
 
 # ---------------------------------------------------------------- Core calculations
@@ -148,6 +165,9 @@ LINES = {
     "Buy and Hold (includes overnight)": {"color": "gray", "linestyle": "--"},
     "Price Only": {"color": "#e0892b"},
     "Price + News": {"color": BLUE, "linewidth": 2},
+    "News Only": {"color": "#228833"},
+    "News + Sentiment": {"color": "#CC6677"},
+    "Price + News + Sentiment": {"color": "#882255", "linewidth": 2},
 }
 
 
@@ -182,8 +202,9 @@ def plot_cost_sensitivity(results, path):
         ax.fill_between(x, by_cost["Shuffled News (min of 5)"], by_cost["Shuffled News (max of 5)"],
                         color="lightgray", label="Shuffled News (range of 5)")
         ax.plot(x, by_cost["Shuffled News (mean of 5)"], color="gray", marker="o", label="Shuffled News (mean of 5)")
-        for strategy in ["Always Long (intraday)", "Price Only", "Price + News"]:
-            ax.plot(x, by_cost[strategy], marker="o", label=strategy, **LINES[strategy])
+        for strategy in LINES:
+            if strategy in by_cost.columns and strategy != "Buy and Hold (includes overnight)":
+                ax.plot(x, by_cost[strategy], marker="o", label=strategy, **LINES[strategy])
         ax.axhline(0, color="black", linewidth=0.5)
         ax.set(title=period, xlabel="Round-trip trading cost (%)", ylabel="Cumulative net return (%)")
         ax.spines[["top", "right"]].set_visible(False)
@@ -196,12 +217,15 @@ def plot_cost_sensitivity(results, path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--test", action="store_true", help="also evaluate the 2015 - July 2016 test period")
+    parser.add_argument("--extended", action="store_true", help="use the TA-feedback models and _extended files")
     args = parser.parse_args()
+    files = experiment_files(args.extended)
+    suffix = files["suffix"]
 
-    selected = pd.read_csv(THRESHOLD_FILE)
-    periods = {"Validation 2014 (thresholds chosen on this year)": VALIDATION_FILE}
+    selected = pd.read_csv(files["thresholds"])
+    periods = {"Validation 2014 (thresholds chosen on this year)": files["validation"]}
     if args.test:
-        periods["Test 2015 - July 2016"] = TEST_FILE
+        periods["Test 2015 - July 2016"] = files["test"]
 
     all_results, baseline_returns = [], {}
     for period, path in periods.items():
@@ -210,20 +234,20 @@ if __name__ == "__main__":
     results = pd.concat(all_results, ignore_index=True)
 
     main_strategies = ~results["strategy"].str.startswith("Shuffled News (seed")
-    results[results["analysis"] == "baseline"].to_csv("outputs/tables/strategy_results.csv", index=False)
+    results[results["analysis"] == "baseline"].to_csv(f"outputs/tables/strategy_results{suffix}.csv", index=False)
     cost_results = results[results["analysis"].isin(["baseline", "cost"]) & main_strategies].sort_values(
         ["period", "cost"], kind="stable")
-    cost_results.to_csv("outputs/tables/trading_cost_sensitivity.csv", index=False)
+    cost_results.to_csv(f"outputs/tables/trading_cost_sensitivity{suffix}.csv", index=False)
     results[results["analysis"].isin(["baseline", "volatility", "allocation"]) & main_strategies].to_csv(
-        "outputs/tables/risk_sensitivity.csv", index=False)
+        f"outputs/tables/risk_sensitivity{suffix}.csv", index=False)
 
     plot_paths(baseline_returns, "Cumulative net return (%)",
                "Cumulative net return, baseline assumptions (0.05% cost, 100% invested)",
-               "outputs/figures/cumulative_returns.png")
+               f"outputs/figures/cumulative_returns{suffix}.png")
     plot_paths(baseline_returns, "Drawdown from previous peak (%)",
                "Drawdown, baseline assumptions (0.05% cost, 100% invested)",
-               "outputs/figures/drawdown_plot.png", drawdown=True)
-    plot_cost_sensitivity(cost_results, "outputs/figures/cost_sensitivity.png")
+               f"outputs/figures/drawdown_plot{suffix}.png", drawdown=True)
+    plot_cost_sensitivity(cost_results, f"outputs/figures/cost_sensitivity{suffix}.png")
 
     columns = ["period", "strategy", "threshold", "cumulative_return", "daily_volatility", "max_drawdown", "n_trades"]
     print(results.loc[(results["analysis"] == "baseline") & main_strategies, columns].to_string(index=False))

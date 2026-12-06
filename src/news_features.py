@@ -131,20 +131,29 @@ def calculate_headline_counts(headlines, sessions):
     return counts.reset_index()
 
 
+def headline_fingerprint(headlines, *tags):
+    """Identify the exact headline dataset and model settings for caching."""
+
+    return hashlib.sha256(
+        pd.util.hash_pandas_object(
+            headlines[["session_date", "news_date", "headline"]],
+            index=False
+        ).to_numpy().tobytes()
+        + b"".join(tags)
+    ).hexdigest()[:16]
+
+
 def generate_headline_embeddings(headlines):
     """Generate and cache a 384-dimensional vector per headline."""
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
     # Identify the exact input dataset and model
-    fingerprint = hashlib.sha256(
-        pd.util.hash_pandas_object(
-            headlines[["session_date", "news_date", "headline"]],
-            index=False
-        ).to_numpy().tobytes()
-        + MODEL_NAME.encode()
-        + b"normalized"
-    ).hexdigest()[:16]
+    fingerprint = headline_fingerprint(
+        headlines,
+        MODEL_NAME.encode(),
+        b"normalized"
+    )
 
     cache_path = CACHE_DIR / f"embeddings_{fingerprint}.npy"
 
